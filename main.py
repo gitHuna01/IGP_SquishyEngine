@@ -18,9 +18,13 @@ class Particle:
         self.a = numpy.array([0, 0, 0], dtype=float)
         self.f = numpy.array([0, 0, 0], dtype=float)
         self.isFixed = False
+        self.g = numpy.array([0, 0, 0], dtype=float)
 
-    def mass(cls, m) :
+    def setMass(cls, m) :
         Particle.m = m
+
+    def gInit(self) :
+        self.g = numpy.array([0, 0, 0], dtype=float)
 
 
 class Spring:
@@ -32,10 +36,10 @@ class Spring:
         self.p2: Particle = p2
         self.restLength = numpy.linalg.norm(p1.x - p2.x)
 
-    def defKSpring(cls, k) :
+    def setKSpring(cls, k) :
         cls.kSpring = k
 
-    def defKDamping(cls, k) :
+    def setKDamping(cls, k) :
         cls.kDamping = k
 
     def length(self) :
@@ -48,6 +52,8 @@ class Face:
         self.p3 : Particle = p3
 
 class softbody(Particle, Spring):
+    comp = 0
+
     def __init__(self) :
         self.vertices = []
         self.edges = []
@@ -138,7 +144,12 @@ class softbody(Particle, Spring):
         i = 0
         while i < 20 :
             self.faces.append(Face(self.vertices[fArray[i][0]], self.vertices[fArray[i][1]], self.vertices[fArray[i][2]]))
-            i += 1        
+            i += 1    
+
+        self.restVolume = 0
+        for i in self.faces :
+            self.restVolume +=  numpy.inner(numpy.linalg.cross(i.p1.x, i.p2.x), i.p3.x)
+        self.restVolume /= 6
 
     def center(self) :
         center = numpy.array([0, 0, 0], dtype=float)
@@ -163,7 +174,6 @@ class softbody(Particle, Spring):
     def forceApplyR(self, p) :
         p.f += (self.center() - p.x) / numpy.linalg.norm(self.center() - p.x) * 0.1
         
-
     def calculate(self) :
          for i in self.edges :
             dx = i.length() - i.restLength
@@ -175,6 +185,7 @@ class softbody(Particle, Spring):
     def update(self, dt) :
         for i in self.vertices :
             if i.isFixed == False :
+                i.prevX = i.x.copy()
                 i.v += i.a * dt
                 i.v *= (1 - self.kDamping)
                 i.x += i.v * dt
@@ -194,6 +205,39 @@ class softbody(Particle, Spring):
             glVertex3dv(i.p2.x)
             glVertex3dv(i.p3.x)
         glEnd()
+
+    def setComp(cls, c) :
+        cls.comp = c
+
+    def XPBD(self, dt) :
+        volume = 0
+        for i in self.faces :
+            volume +=  numpy.inner(numpy.linalg.cross(i.p1.x, i.p2.x), i.p3.x)
+        volume /= 6
+        C = self.restVolume - volume
+
+        for i in self.faces :
+            i.p1.g += -1 * numpy.linalg.cross(i.p2.x, i.p3.x) / 6
+            i.p2.g += -1 * numpy.linalg.cross(i.p3.x, i.p1.x) / 6
+            i.p3.g += -1 * numpy.linalg.cross(i.p1.x, i.p2.x) / 6
+
+        tComp = self.comp / (dt ** 2)
+
+        denom = 0
+        for i in self.vertices :
+            if i.isFixed == False :
+                denom += numpy.inner(i.g, i.g) / i.m 
+        denom += tComp
+        lam = -1 * C / denom
+
+        for i in self.vertices :
+            if i.isFixed == False :
+                i.x += i.g / i.m * lam
+            i.v = (i.x - i.prevX) / dt
+            i.gInit()
+
+
+
 
 white = (255, 255, 255)
 
@@ -270,6 +314,7 @@ while True:
 
     squishy.calculate()
     squishy.update(dt)
+    squishy.XPBD(dt)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
     squishy.draw(white)
     
