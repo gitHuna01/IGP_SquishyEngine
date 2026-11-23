@@ -4,6 +4,8 @@ import OpenGL
 OpenGL.ERROR_CHECKING = False
 from OpenGL.GL import *
 from OpenGL.GLU import *
+import imgui
+from imgui.integrations.pygame import PygameRenderer
 
 
 pygame.init()
@@ -29,7 +31,7 @@ class Particle:
 
 class Spring:
     kSpring = 0.5
-    kDamping = 0.01
+    kDamping = 0.005
 
     def __init__(self, p1, p2) :
         self.p1: Particle = p1
@@ -150,6 +152,7 @@ class softbody(Particle, Spring):
         for i in self.faces :
             self.restVolume +=  numpy.inner(numpy.linalg.cross(i.p1.x, i.p2.x), i.p3.x)
         self.restVolume /= 6
+        self.volume = 0
 
     def center(self) :
         center = numpy.array([0, 0, 0], dtype=float)
@@ -209,12 +212,15 @@ class softbody(Particle, Spring):
     def setComp(cls, c) :
         cls.comp = c
 
-    def XPBD(self, dt) :
-        volume = 0
+    def updateVolume(self) :
+        self.volume = 0
         for i in self.faces :
-            volume +=  numpy.inner(numpy.linalg.cross(i.p1.x, i.p2.x), i.p3.x)
-        volume /= 6
-        C = self.restVolume - volume
+            self.volume +=  numpy.inner(numpy.linalg.cross(i.p1.x, i.p2.x), i.p3.x)
+        self.volume /= 6
+
+    def XPBD(self, dt) :
+        self.updateVolume()
+        C = self.restVolume - self.volume
 
         for i in self.faces :
             i.p1.g += -1 * numpy.linalg.cross(i.p2.x, i.p3.x) / 6
@@ -238,10 +244,10 @@ class softbody(Particle, Spring):
 
 
 
-
+#main
 white = (255, 255, 255)
 
-WIDTH, HEIGHT = 450, 400
+WIDTH, HEIGHT = 675, 600
 screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.DOUBLEBUF|pygame.OPENGL)
 
 clock = pygame.time.Clock()
@@ -249,14 +255,15 @@ clock = pygame.time.Clock()
 draggingL = False
 draggingR = False
 run = True
+PBDonOff = False
 
 squishy = softbody()
 squishy.vertices[6].isFixed = True
 
+font = pygame.font.SysFont("malgungothic", 36)
+
 #투영설정 및 조명
 glEnable(GL_DEPTH_TEST)
-glEnable(GL_LIGHTING)
-glEnable(GL_LIGHT0)
 
 for i in squishy.faces :
     u = i.p1.x - i.p2.x
@@ -269,17 +276,24 @@ gluPerspective(45, (WIDTH/HEIGHT), 0.1, 50.0)
 
 glMatrixMode(GL_MODELVIEW)
 gluLookAt(
-    0, 0, 5,
+    0, 0, 7,
     0, 0, 0,
     0, 1, 0
 )
 
 glClearColor(1, 0.6, 0.6, 1.0)
 
-glLightfv(GL_LIGHT0, GL_POSITION, [1.0, 0.0, 1.0, 0.0])
+glLightfv(GL_LIGHT0, GL_POSITION, [1.0, 0.0, 2.0, 0.0])
 glLightfv(GL_LIGHT0, GL_AMBIENT, [0.1, 0.1, 0.1, 1.0])
 glLightfv(GL_LIGHT0, GL_DIFFUSE, [0.4, 0.4, 0.4, 1.0])
 glLightfv(GL_LIGHT0, GL_SPECULAR, [0.5, 0.5, 0.5, 1.0])
+
+#pyimgui
+imgui.create_context()
+impl = PygameRenderer()
+
+io = imgui.get_io()
+io.display_size = WIDTH, HEIGHT
 
 while True:
     dt = clock.tick(60) / 1000  # Convert to seconds
@@ -300,6 +314,11 @@ while True:
                 draggingL = False
             elif event.button == 3:
                 draggingR = False
+        
+        impl.process_event(event)
+    impl.process_inputs()
+
+    imgui.new_frame()
 
     if run == False :
         pygame.quit()
@@ -312,12 +331,72 @@ while True:
     elif draggingR == True:
         squishy.forceApplyR(squishy.selectVertex(mouseX, mouseY, HEIGHT))
 
+    
+    glEnable(GL_LIGHTING)
+    glEnable(GL_LIGHT0)
     squishy.calculate()
     squishy.update(dt)
-    squishy.XPBD(dt)
+    if PBDonOff :
+        squishy.XPBD(dt)
+    else :
+        squishy.updateVolume()
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
     squishy.draw(white)
     
+    imgui.begin("Information")
+    KSchanged, KSvalue = imgui.slider_float(
+        label="ks",
+        value=squishy.kSpring,
+        min_value=0.0,
+        max_value=10.0,
+        format="%.3f",
+    )
+
+    KDchanged, KDvalue = imgui.slider_float(
+        label="kd",
+        value=squishy.kDamping,
+        min_value=0.0,
+        max_value=1.0,
+        format="%.3f",
+        flags=imgui.SLIDER_FLAGS_LOGARITHMIC,
+    )
+
+    Cchanged, Cvalue = imgui.slider_float(
+        label="comp",
+        value=squishy.comp,
+        min_value=0.0,
+        max_value=1.0,
+        format="%.3f",
+        flags=imgui.SLIDER_FLAGS_LOGARITHMIC,
+    )
+
+    if KSchanged:
+        print(f"KSpring: {KSvalue}")
+        squishy.setKSpring(KSvalue)
+    if KDchanged:
+        print(f"KDamping: {KDvalue}")
+        squishy.setKDamping(KDvalue)
+    if Cchanged:
+        print(f"Compliance: {Cvalue}")
+        squishy.setComp(Cvalue)
+        
+    clicked, PBDonOff = imgui.checkbox("XPBD", PBDonOff)
+    if clicked:
+        print(f"XPBD: {PBDonOff}")
+
+    imgui.text(f"V0 {squishy.restVolume:.8f}")
+    imgui.text(f"V {squishy.volume:.8f}")
+    E = numpy.abs(squishy.volume - squishy.restVolume) / numpy.abs(squishy.restVolume) * 100
+    imgui.text(f"E {E:.8f}%")
+
+    imgui.end()
+
+    glDisable(GL_LIGHTING)
+    imgui.render()
+    impl.render(imgui.get_draw_data())
+    
     pygame.display.flip()
 
-    #이제 PBD만 하면 끝이다!!!!!
+    #파라미터 입력 및 적용 구현 듀가쟈!!!!
+    #탄성력, 감쇠력, 컴플라이언스 입력
+    #XPBD 온오프 + 부피 오차율 표시
