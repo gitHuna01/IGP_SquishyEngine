@@ -152,7 +152,7 @@ class softbody(Particle, Spring):
         for i in self.faces :
             self.restVolume +=  numpy.inner(numpy.linalg.cross(i.p1.x, i.p2.x), i.p3.x)
         self.restVolume /= 6
-        self.volume = 0
+        self.volume = self.restVolume
 
     def center(self) :
         center = numpy.array([0, 0, 0], dtype=float)
@@ -182,13 +182,12 @@ class softbody(Particle, Spring):
             dx = i.length() - i.restLength
             i.p1.f += (self.kSpring * dx * -1) * (i.p1.x - i.p2.x) / i.length()
             i.p2.f -= (self.kSpring * dx * -1) * (i.p1.x - i.p2.x) / i.length()
-            i.p1.a = i.p1.f / self.m
-            i.p2.a = i.p2.f / self.m
 
     def update(self, dt) :
         for i in self.vertices :
             if i.isFixed == False :
                 i.prevX = i.x.copy()
+                i.a = i.f / self.m
                 i.v += i.a * dt
                 i.v *= (1 - self.kDamping)
                 i.x += i.v * dt
